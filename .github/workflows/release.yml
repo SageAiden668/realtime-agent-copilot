@@ -57,8 +57,12 @@ jobs:
       - name: 冒烟测试（打包产物能启动并加载全部依赖）
         shell: pwsh
         run: |
-          & "dist/AgentCopilot/AgentCopilot.exe" --list-devices
-          if ($LASTEXITCODE -ne 0) { throw "打包产物启动失败，退出码 $LASTEXITCODE" }
+          # GUI 子系统 exe 不能用 & 直接取 $LASTEXITCODE：PowerShell 不等待 GUI 进程，
+          # 该变量会保留上一条命令的值。必须 Start-Process -Wait -PassThru 取 ExitCode。
+          $p = Start-Process -FilePath "dist\AgentCopilot\AgentCopilot.exe" `
+                             -ArgumentList "--list-devices" -Wait -PassThru -NoNewWindow
+          Write-Host "exit code = $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "打包产物启动失败，退出码 $($p.ExitCode)" }
 
       - name: 压缩
         shell: pwsh

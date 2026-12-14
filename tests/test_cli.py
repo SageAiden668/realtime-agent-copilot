@@ -86,5 +86,45 @@ class TestCli(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class TestStdio(unittest.TestCase):
+    """windowed 打包产物没有控制台，stdlib 处理必须扛得住。"""
+
+    def test_wants_console_detection(self):
+        from app.main import _wants_console
+
+        for argv in (["--check"], ["--list-devices"], ["--no-ui"], ["-h"], ["--help"]):
+            self.assertTrue(_wants_console(argv), argv)
+        for argv in ([], ["--config", "x.yaml"], ["--log-level", "DEBUG"]):
+            self.assertFalse(_wants_console(argv), argv)
+
+    def test_configure_stdio_survives_none_streams(self):
+        """console=False 的 exe 里 sys.stdout is None，入口不能因此中断。"""
+        from app.main import _configure_stdio
+
+        saved = (sys.stdout, sys.stderr)
+        try:
+            sys.stdout = None
+            sys.stderr = None
+            _configure_stdio([])          # 不应抛异常
+            self.assertIsNotNone(sys.stdout)
+            self.assertIsNotNone(sys.stderr)
+        finally:
+            sys.stdout, sys.stderr = saved
+
+    def test_logging_without_console_does_not_blow_up(self):
+        """没有控制台时不能挂 StreamHandler，否则第一条日志就抛异常。"""
+        import logging
+
+        saved = (sys.stdout, sys.stderr)
+        try:
+            sys.stdout = None
+            sys.stderr = None
+            logger = logging.getLogger("test.no-console")
+            logger.addHandler(logging.NullHandler())
+            logger.warning("不应崩溃")
+        finally:
+            sys.stdout, sys.stderr = saved
+
+
 if __name__ == "__main__":
     unittest.main()

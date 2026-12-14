@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import logging
+import os
 import queue
 import sys
 import threading
@@ -449,14 +450,66 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _configure_stdio() -> None:
-    """强制 stdout/stderr 走 UTF-8 且不因编码报错中断。
+CONSOLE_FLAGS = ("--list-devices", "--check", "--help", "-h", "--no-ui")
 
-    Windows 上输出被重定向（管道、日志文件、CI）时，Python 默认用 ANSI 代码页，
-    打印中文会抛 UnicodeEncodeError → 进程退出码 1。一个"检查环境"的命令
-    因为编码崩溃而失败，比检查不出来更误导人。errors="replace" 保证最差也只是乱码。
+
+def _wants_console(argv: list[str] | None) -> bool:
+    args = list(sys.argv[1:] if argv is None else argv)
+    return any(a in CONSOLE_FLAGS for a in args)
+
+
+def _attach_parent_console() -> None:
+    """打包成 windowed exe 后，命令行参数需要控制台才能输出。
+
+    PyInstaller `console=False` 的产物没有控制台，`sys.stdout` 为 None，
+    `print()` 会静默丢弃所有内容——用户执行 `AgentCopilot.exe --check` 只会看到黑屏一闪。
+    这里先尝试附着到父进程的控制台（在 cmd/PowerShell 里执行时成立），
+    没有父控制台再新建一个。图形模式不会走到这里，避免双击时弹黑框。
     """
-    for stream in (sys.stdout, sys.stderr):
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    if os.name != "nt":
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        ATTACH_PARENT_PROCESS = -1
+        if not kernel32.AttachConsole(ATTACH_PARENT_PROCESS):
+            kernel32.AllocConsole()
+        # 这些句柄必须活到进程结束，不能交给 with（见 noqa 说明）
+        sys.stdout = open(  # noqa: SIM115
+            "CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1
+        )
+        sys.stderr = open(  # noqa: SIM115
+            "CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1
+        )
+        try:
+            sys.stdin = open("CONIN$", encoding="utf-8", errors="replace")  # noqa: SIM115
+        except OSError:
+            pass
+    except Exception:
+        pass
+
+
+def _configure_stdio(argv: list[str] | None = None) -> None:
+    """保证 stdout/stderr 可用且为 UTF-8，不因编码或无控制台中断。
+
+    两个真实故障：
+    1. Windows 输出被重定向时默认用 ANSI 代码页，打印中文抛 UnicodeEncodeError（退出码 1）；
+    2. windowed 打包产物没有控制台，sys.stdout 为 None，命令行输出全部丢失。
+    """
+    if _wants_console(argv):
+        _attach_parent_console()
+
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+            except Exception:
+                continue
+            stream = getattr(sys, name, None)
+        if stream is None:
+            continue
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
         except Exception:
@@ -464,7 +517,7 @@ def _configure_stdio() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _configure_stdio()
+    _configure_stdio(argv)
     args = build_parser().parse_args(argv)
 
     if args.list_devices:

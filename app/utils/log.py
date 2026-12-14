@@ -26,10 +26,13 @@ def setup_logging(log_dir: Path, level: str = "INFO", filename: str = "copilot.l
     root.setLevel(lvl)
     formatter = logging.Formatter(_FMT, datefmt="%H:%M:%S")
 
-    console = logging.StreamHandler(stream=sys.stdout)
-    console.setLevel(max(lvl, logging.INFO))
-    console.setFormatter(formatter)
-    root.addHandler(console)
+    console = None
+    if sys.stdout is not None:
+        # windowed 打包产物没有控制台：此时挂 StreamHandler 会在第一条日志就炸
+        console = logging.StreamHandler(stream=sys.stdout)
+        console.setLevel(max(lvl, logging.INFO))
+        console.setFormatter(formatter)
+        root.addHandler(console)
 
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
