@@ -5,6 +5,9 @@
 
 历史缺陷（已固化为用例）：Windows 上输出重定向到管道时默认用 ANSI 代码页，
 打印中文抛 UnicodeEncodeError，`--list-devices` 因此退出码 1，CI 报红。
+
+注意：CI 只装 requirements-dev（无 PyAudioWPatch），本机装了。
+两条分支的输出不同，所以断言必须同时容忍，否则测出来的只是"这台机器"的行为。
 """
 
 from __future__ import annotations
@@ -12,16 +15,22 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def run_cli(*args: str, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def run_cli(
+    *args: str,
+    extra_env: dict[str, str] | None = None,
+    shadow_dirs: list[Path] | None = None,
+) -> subprocess.CompletedProcess:
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(ROOT)
     env.pop("PYTHONIOENCODING", None)
+    paths = [str(p) for p in (shadow_dirs or [])] + [str(ROOT)]
+    env["PYTHONPATH"] = os.pathsep.join(paths)
     if extra_env:
         env.update(extra_env)
     return subprocess.run(
@@ -33,27 +42,44 @@ def run_cli(*args: str, extra_env: dict[str, str] | None = None) -> subprocess.C
     )
 
 
+def out_of(proc: subprocess.CompletedProcess) -> str:
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def err_of(proc: subprocess.CompletedProcess) -> str:
+    return proc.stderr.decode("utf-8", "replace")
+
+
 class TestCli(unittest.TestCase):
     def test_help_exits_zero(self):
         r = run_cli("--help")
-        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-500:])
+        self.assertEqual(r.returncode, 0, err_of(r)[-500:])
+
+    def test_list_devices_exits_zero_either_way(self):
+        """有/没有音频库都必须退出 0，且给出可读输出。"""
+        r = run_cli("--list-devices")
+        self.assertEqual(r.returncode, 0, err_of(r)[-800:])
+        out = out_of(r)
+        self.assertTrue("WASAPI" in out or "PyAudioWPatch" in out, out[:300])
 
     def test_list_devices_survives_non_utf8_console(self):
-        """cp1252 管道下也必须退出 0 —— 这是 Windows CI 上真实踩过的坑。"""
+        """cp1252 管道下也必须退出 0 —— Windows CI 上真实踩过的坑。"""
         r = run_cli("--list-devices", extra_env={"PYTHONIOENCODING": "cp1252"})
-        self.assertEqual(
-            r.returncode, 0,
-            "退出码非 0：\n" + r.stderr.decode("utf-8", "replace")[-800:],
-        )
-        # 即便控制台是 cp1252，管道里也应是 UTF-8 中文而不是乱码
-        self.assertIn("WASAPI", r.stdout.decode("utf-8", "replace"))
+        self.assertEqual(r.returncode, 0, err_of(r)[-800:])
+        out = out_of(r)
+        self.assertTrue("WASAPI" in out or "PyAudioWPatch" in out, out[:300])
 
-    def test_list_devices_without_audio_lib_is_graceful(self):
-        """没装 PyAudioWPatch 时应给出可执行提示，而不是抛异常。"""
-        r = run_cli("--list-devices")
-        self.assertEqual(r.returncode, 0)
-        out = r.stdout.decode("utf-8", "replace")
-        self.assertTrue("Loopback" in out or "PyAudioWPatch" in out, out[:200])
+    def test_missing_audio_lib_gives_actionable_hint(self):
+        """用影子模块确定性模拟"没装 PyAudioWPatch"，CI 与本机都能跑这条分支。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = Path(tmp) / "pyaudiowpatch.py"
+            blocker.write_text("raise ImportError('simulated: not installed')\n", encoding="utf-8")
+            r = run_cli("--list-devices", shadow_dirs=[Path(tmp)])
+
+        self.assertEqual(r.returncode, 0, err_of(r)[-800:])
+        out = out_of(r)
+        self.assertIn("PyAudioWPatch", out)
+        self.assertIn("pip install", out)
 
     def test_unknown_flag_exits_two(self):
         r = run_cli("--nope")
