@@ -1,0 +1,91 @@
+# ============================================================
+# 实时客服坐席辅助 — 配置文件
+# 首次运行会自动复制为 config.yaml，之后只需改 config.yaml
+# 环境变量优先级高于本文件（见 README「配置项说明」）
+# ============================================================
+
+audio:
+  # 设备索引；null = 自动选取「默认渲染端点的 Loopback」与「默认输入设备」
+  # 用 `python -m app.main --list-devices` 查看可用的 index
+  loopback_device: null      # 客户声：系统播放声（WASAPI Loopback）
+  mic_device: null           # 客服声：麦克风
+
+  frame_ms: 30               # 采集帧长（ms），webrtcvad 仅支持 10/20/30
+  preroll_ms: 300            # 语音起点前保留的音频，避免吞字
+  hangover_ms: 500           # 尾静音判定一句结束
+  min_utterance_ms: 800      # 短于该值视为噪声丢弃
+  max_utterance_ms: 12000    # 单句最长，超出强制切分
+  vad_aggressiveness: 2      # 0~3，越大越严格
+  queue_size: 50             # 音频队列长度，满则丢最旧帧（保实时）
+  input_format: float32      # float32 或 int16（设备不支持 float32 时自动回退）
+
+asr:
+  # local = 本地 faster-whisper（默认，音频不出本机）
+  # api   = 在线 OpenAI 兼容接口（下不到模型或没有显卡时用，客户语音会出本机）
+  backend: local
+
+  model: large-v3            # GPU 档位模型
+  device: auto               # auto | cuda | cpu
+  compute_type: auto         # auto | float16 | int8_float16 | int8 | float32
+  cpu_model: small           # 运行时探测到无 GPU 时自动降级到该模型
+  downgrade_on_cpu: true
+  language: zh
+  beam_size: 5
+  model_dir: models          # 模型缓存目录（首启需联网下载）
+  initial_prompt: "以下是客服与客户的普通话电话通话。"
+
+  # backend: api 时生效。base_url / model 留空则用 provider 默认值
+  api:
+    # siliconflow | openai | groq | dashscope | custom
+    # 国内网络建议 siliconflow（FunAudioLLM/SenseVoiceSmall，中文识别好、免显卡）
+    provider: siliconflow
+    base_url: ""
+    model: ""
+    api_key: ""              # 建议留空，改用环境变量 COPILOT_ASR_API_KEY
+    api_key_env: COPILOT_ASR_API_KEY
+    timeout_s: 12.0
+    max_retries: 1
+
+kb:
+  dir: data/kb               # 话术库目录，支持 .md / .txt / .csv / .json
+  index_dir: data/index      # 向量缓存目录
+  top_k: 3
+  hit_threshold: 0.55        # 融合分阈值，低于该值判定未命中
+  margin: 0.06               # top1 与 top2 的最小间隔，避免模棱两可
+  embedding_model: BAAI/bge-small-zh-v1.5
+  enable_vectors: true       # 未安装 sentence-transformers 时自动退化纯 BM25
+  rrf_k: 60                  # RRF 融合常数
+  bm25_weight: 1.0
+  vector_weight: 1.0
+
+llm:
+  # provider 决定默认 base_url / model / 鉴权方式，可被下方字段覆盖
+  #   openai | deepseek | qwen | ollama | custom
+  provider: deepseek
+  base_url: ""               # 留空使用 provider 默认值
+  model: ""                  # 留空使用 provider 默认值
+  api_key: ""                # 建议留空，改用环境变量 COPILOT_LLM_API_KEY
+  api_key_env: COPILOT_LLM_API_KEY
+  temperature: 0.3
+  max_tokens: 512
+  timeout_s: 8.0
+  max_retries: 1
+  min_interval_s: 2.0        # 两次大模型调用最小间隔，防止刷屏与费用失控
+
+ui:
+  alpha: 0.94                # 整窗透明度（tkinter 限制：无法分区透明）
+  width: 430
+  height: 700
+  topmost: true
+  font_family: Microsoft YaHei UI
+  font_size: 10
+  show_agent_text: true      # 对话流是否显示客服自己的话
+  hotkeys: true
+  toggle_hotkey: ctrl+alt+h  # 折叠/展开
+  click_through_hotkey: ctrl+alt+t  # 鼠标穿透（不挡下面的通话软件）
+
+runtime:
+  log_dir: logs
+  log_level: INFO
+  session_export_dir: sessions
+  history_max_turns: 6       # 送给大模型的上下文轮数

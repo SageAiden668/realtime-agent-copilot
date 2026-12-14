@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "是否同时创建 GitHub Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: 打包 Windows 免安装版
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller==6.11.1
+
+      - name: 版本号注入（tag → 包内版本）
+        id: ver
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: PyInstaller 打包
+        run: pyinstaller packaging/realtime-copilot.spec --noconfirm --distpath dist --workpath build
+
+      - name: 附带运行期资源（配置模板 / 示例话术）
+        shell: pwsh
+        run: |
+          $dst = "dist/AgentCopilot"
+          Copy-Item "config.example.yaml" "$dst/config.example.yaml"
+          New-Item -ItemType Directory -Force -Path "$dst/data/kb" | Out-Null
+          Copy-Item "data/kb/*" "$dst/data/kb/" -Recurse -Force
+          New-Item -ItemType Directory -Force -Path "$dst/models" | Out-Null
+          Copy-Item "README.md" "$dst/README.md"
+
+      - name: 冒烟测试（打包产物能启动并加载全部依赖）
+        shell: pwsh
+        run: |
+          & "dist/AgentCopilot/AgentCopilot.exe" --list-devices
+          if ($LASTEXITCODE -ne 0) { throw "打包产物启动失败，退出码 $LASTEXITCODE" }
+
+      - name: 压缩
+        shell: pwsh
+        run: |
+          $zip = "AgentCopilot-${{ steps.ver.outputs.version }}-win-x64.zip"
+          Compress-Archive -Path "dist/AgentCopilot" -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Select-Object Name, @{n="MB";e={[math]::Round($_.Length/1MB,1)}}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentCopilot-win-x64
+          path: AgentCopilot-*.zip
+          retention-days: 14
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AgentCopilot-*.zip
+          generate_release_notes: true
+          body: |
+            ## 安装说明
+
+            1. 解压 `AgentCopilot-*-win-x64.zip`，得到 `AgentCopilot/` 目录
+            2. 参考目录内 `README.md`，把 `config.example.yaml` 改名为 `config.yaml` 并填设备号与 API Key
+            3. 双击 `AgentCopilot.exe`
+
+            **首次启动需联网下载语音识别模型**（约 3GB / GPU 档，500MB / CPU 档），
+            缓存在 `models/` 目录，之后可离线运行。
+            国内网络下载失败时，设置环境变量 `HF_ENDPOINT=https://hf-mirror.com` 后重试。
+
+            > 本程序不含任何音频与通话数据。录音与转写的合规责任由使用方承担。

@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "realtime-agent-copilot"
+version = "0.1.0"
+description = "实时客服坐席辅助：WASAPI 双路采集 + 本地 ASR + 知识库检索 + 置顶悬浮窗"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+dependencies = [
+    "PyAudioWPatch>=0.2.12",
+    "numpy>=1.26,<3",
+    "webrtcvad-wheels>=2.0.14; sys_platform == 'win32'",
+    "faster-whisper>=1.0.3",
+    "jieba>=0.42.1",
+    "openai>=1.40.0",
+    "PyYAML>=6.0.1",
+]
+
+[project.optional-dependencies]
+vectors = ["sentence-transformers>=2.7.0"]
+dev = ["pytest>=8.0", "ruff>=0.6.0"]
+
+[project.scripts]
+agent-copilot = "app.main:main"
+
+[tool.setuptools]
+packages = ["app", "app.core", "app.audio", "app.asr", "app.nlp", "app.kb", "app.llm", "app.ui", "app.utils"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+exclude = [".venv", "build", "dist", "models", "logs", "sessions", "data/index"]
+
+[tool.ruff.lint]
+# 只开高信噪比规则：CI 门禁要能指出真问题，而不是淹没在风格争议里
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM"]
+ignore = [
+    "E501",    # 行宽由 formatter 负责
+    "B008",    # 允许 dataclass field 默认值
+    "SIM105",  # contextlib.suppress 并非总是更清晰
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "SIM117"]
+"app/ui/*" = ["B010"]
+
+[tool.ruff.format]
+quote-style = "double"
+line-ending = "lf"
