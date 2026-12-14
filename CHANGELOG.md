@@ -19,7 +19,16 @@
 
 - 新增 `tests/test_asr_api.py`（17 个用例）：WAV 容器头正确性、provider 默认值解析、
   参数拒绝后的降级只发生一次、网络异常安全返回、配置非法值回退
-- 全量 82 个用例通过
+- 新增 `tests/test_cli.py`（4 个用例，走真实子进程）：退出码、非 UTF-8 控制台下的输出、
+  缺依赖时的降级提示
+- 全量 86 个用例通过
+
+### 修复
+
+- **Windows 下命令输出中文崩溃**：`--list-devices` 在输出被重定向（管道/日志/CI）时，
+  Python 默认用 ANSI 代码页，打印中文抛 `UnicodeEncodeError`，进程退出码 1。
+  已在入口强制 `stdout/stderr` 为 UTF-8 + `errors="replace"`。
+  这是 GitHub Actions 的 Windows runner 上真实触发过的失败。
 
 ## [0.1.0] - 2026-12-14
 

@@ -449,7 +449,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _configure_stdio() -> None:
+    """强制 stdout/stderr 走 UTF-8 且不因编码报错中断。
+
+    Windows 上输出被重定向（管道、日志文件、CI）时，Python 默认用 ANSI 代码页，
+    打印中文会抛 UnicodeEncodeError → 进程退出码 1。一个"检查环境"的命令
+    因为编码崩溃而失败，比检查不出来更误导人。errors="replace" 保证最差也只是乱码。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except Exception:
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
     args = build_parser().parse_args(argv)
 
     if args.list_devices:
